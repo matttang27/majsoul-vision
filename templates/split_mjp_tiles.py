@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
 """Split mjp.png (grid of mahjong tile patterns) into individual tile PNGs.
 
-Each tile is 44x58 pixels. Grid is 7 columns (wide) by 6 rows (tall) => 42 slots,
-but only the first 37 contain tiles (the last 5 are empty).
+Each tile is 80x129 pixels. Grid is 10 columns (wide) by 4 rows (tall) => 40 slots,
+but only the first 37 contain tiles (the last 3 are empty).
 
 Order: left-to-right, top-to-bottom. Labels to produce (in order):
   0m..9m, 0p..9p, 0s..9s, 1z..7z  (total 10+10+10+7 = 37)
@@ -15,17 +14,17 @@ import argparse
 import sys
 
 
-TILE_W = 40.8
-TILE_H = 56.6
-COLUMNS = 7  # width (long)
-ROWS = 6     # height (wide)
+TILE_W = 80
+TILE_H = 129
+COLUMNS = 10  # width (long)
+ROWS = 4     # height (wide)
 TOTAL_TILES = 37
 
 
 def make_labels():
-    labels = [f"{i}m" for i in range(10)]
+    labels = [f"{i}s" for i in range(10)]
+    labels += [f"{i}m" for i in range(10)]
     labels += [f"{i}p" for i in range(10)]
-    labels += [f"{i}s" for i in range(10)]
     labels += [f"{i}z" for i in range(1, 8)]
     assert len(labels) == TOTAL_TILES
     return labels
@@ -69,8 +68,8 @@ def split_image(input_path: Path, out_dir: Path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Split mjp.png into individual mahjong tile PNGs")
-    parser.add_argument("input", nargs="?", default="mjp.png", help="Input image path (default: mjp.png)")
+    parser = argparse.ArgumentParser(description="Split hand_ui.png into individual mahjong tile PNGs")
+    parser.add_argument("input", nargs="?", default="hand_ui.png", help="Input image path (default: hand_ui.png)")
     parser.add_argument("--out", "-o", default="tiles", help="Output directory (default: ./tiles)")
     args = parser.parse_args(argv)
 
