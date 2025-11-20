@@ -18,8 +18,10 @@ pipe = pipeline(
     "image-classification",
     model="krmin/mahjong_soul_vision",
     device=device_id,
+    model_kwargs={"local_files_only": False}  # Will cache after first download
 )
 
+print("SETUP DONE")
 # ---------- CONSTANTS (SAME REGIONS AS BEFORE) ----------
 
 PLAYER_HAND_X = 300
@@ -65,6 +67,9 @@ def analyze_region(frame, x, y, w, h, lower=150, upper=255, debug=False):
     if roi is None or roi.size == 0:
         return [], [], []
 
+    # Convert to RGB once for the entire ROI
+    roi_rgb = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
+    
     roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     _, roi_threshed = cv2.threshold(roi_gray, lower, upper, cv2.THRESH_BINARY)
 
@@ -74,14 +79,17 @@ def analyze_region(frame, x, y, w, h, lower=150, upper=255, debug=False):
     boxes_temp = []
 
     for contour in contours:
-        if cv2.contourArea(contour) > 500:
+        if cv2.contourArea(contour) > 1000:
+            #if debug:
+                #draw_contours(frame, [contour], x, y)
             x_rect, y_rect, w_rect, h_rect = cv2.boundingRect(contour)
             aspect_ratio = w_rect / h_rect
 
             if ((ASPECT_RATIO_1 - BUFFER <= aspect_ratio <= ASPECT_RATIO_1 + BUFFER) or
                 (ASPECT_RATIO_2 - BUFFER <= aspect_ratio <= ASPECT_RATIO_2 + BUFFER) or True):
-                roi_tile = roi[y_rect:y_rect + h_rect, x_rect:x_rect + w_rect]
-                roi_img = Image.fromarray(roi_tile)
+                # Extract from pre-converted RGB image
+                roi_tile_rgb = roi_rgb[y_rect:y_rect + h_rect, x_rect:x_rect + w_rect]
+                roi_img = Image.fromarray(roi_tile_rgb)
                 rois.append(roi_img)
                 boxes_temp.append([x + x_rect, y + y_rect,
                                    x + x_rect + w_rect, y + y_rect + h_rect])
@@ -90,12 +98,17 @@ def analyze_region(frame, x, y, w, h, lower=150, upper=255, debug=False):
     labels = []
     probs = []
 
-    for idx, roi_img in enumerate(rois):
-        predictions = pipe(roi_img)
+    if len(rois) == 0:
+        return boxes, labels, probs
+
+    # Batch process all tiles at once for much faster inference
+    all_predictions = pipe(rois)
+    
+    for idx, predictions in enumerate(all_predictions):
         label = predictions[0]["label"]
         prob = predictions[0]["score"]
 
-        if prob > 0.0:
+        if prob > 0.00:
             boxes.append(boxes_temp[idx])
             labels.append(label)
             probs.append(prob)
@@ -126,6 +139,26 @@ def draw_boxes(frame, boxes, labels, probs):
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
 
 
+def draw_contours(frame, contours, x_offset=0, y_offset=0):
+    for contour in contours:
+        x_rect, y_rect, w_rect, h_rect = cv2.boundingRect(contour)
+        startX, startY, endX, endY = (
+            x_rect + x_offset,
+            y_rect + y_offset,
+            x_rect + w_rect + x_offset,
+            y_rect + h_rect + y_offset,
+        )
+        cv2.rectangle(frame, (startX, startY), (endX, endY), (255, 0, 0), 1)
+        
+        text = f"Area: {cv2.contourArea(contour):.0f}"
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+
+        cv2.rectangle(frame, (startX, startY - th - 4),
+                      (startX + tw, startY - 2), (0, 0, 0), -1)
+        cv2.putText(frame, text, (startX, startY - 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+
+
 # ---------- MAIN: ANALYZE A SINGLE PNG ----------
 
 def analyze_screenshot(image_path, show_window=True):
@@ -133,98 +166,22 @@ def analyze_screenshot(image_path, show_window=True):
     if frame is None:
         raise RuntimeError(f"Could not read image: {image_path}")
 
-    # If your PNG is just the game window, the coordinates above should line up.
-    # If it's a full desktop screenshot, you may need to crop first.
-
-    # Hand + pon area may shift depending on number of melds
-    PLAYER_PON_X_TEMP = PLAYER_PON_X
-    PLAYER_PON_W_TEMP = PLAYER_PON_W
-
-    # First detect PON/melds to know how much horizontal space to subtract from hand.
-    player_pon_boxes, player_pon_labels, player_pon_probs = analyze_region(
-        frame, PLAYER_PON_X_TEMP, PLAYER_PON_Y, PLAYER_PON_W_TEMP, PLAYER_PON_H
+    tile_boxes, tile_labels, tile_probs = analyze_region(
+        frame, 0, 0, frame.shape[1], frame.shape[0], debug=True
     )
-
-    pon_width_increase = len(player_pon_labels) * 60
-    PLAYER_HAND_W_TEMP = PLAYER_HAND_W - pon_width_increase
-    PLAYER_PON_X_TEMP = PLAYER_PON_X - pon_width_increase
-    PLAYER_PON_W_TEMP = PLAYER_PON_W + pon_width_increase
-
-    # Now analyze each pool
-    player_hand_boxes, player_hand_labels, player_hand_probs = analyze_region(
-        frame, PLAYER_HAND_X, PLAYER_HAND_Y, PLAYER_HAND_W_TEMP, PLAYER_HAND_H
-    )
-
-    player_throw_boxes, player_throw_labels, player_throw_probs = analyze_region(
-        frame, PLAYER_THROW_X, PLAYER_THROW_Y, PLAYER_THROW_W, PLAYER_THROW_H
-    )
-
-    right_player_throw_boxes, right_player_throw_labels, right_player_throw_probs = analyze_region(
-        frame, RIGHT_PLAYER_THROW_X, RIGHT_PLAYER_THROW_Y,
-        RIGHT_PLAYER_THROW_W, RIGHT_PLAYER_THROW_H
-    )
-
-    left_player_throw_boxes, left_player_throw_labels, left_player_throw_probs = analyze_region(
-        frame, LEFT_PLAYER_THROW_X, LEFT_PLAYER_THROW_Y,
-        LEFT_PLAYER_THROW_W, LEFT_PLAYER_THROW_H
-    )
-
-    opposite_player_throw_boxes, opposite_player_throw_labels, opposite_player_throw_probs = analyze_region(
-        frame, OPPOSITE_PLAYER_THROW_X, OPPOSITE_PLAYER_THROW_Y,
-        OPPOSITE_PLAYER_THROW_W, OPPOSITE_PLAYER_THROW_H
-    )
-
-    # Collect everything in a dict for you to use programmatically
-    all_labels = {
-        "player_hand": player_hand_labels,
-        "player_pon": player_pon_labels,
-        "player_discard": player_throw_labels,
-        "right_discard": right_player_throw_labels,
-        "opposite_discard": opposite_player_throw_labels,
-        "left_discard": left_player_throw_labels,
-    }
-
-    print("Player hand:", player_hand_labels)
-    print("Player pon/melds:", player_pon_labels)
-    print("Player discard pool:", player_throw_labels)
-    print("Right player's discards:", right_player_throw_labels)
-    print("Opposite player's discards:", opposite_player_throw_labels)
-    print("Left player's discards:", left_player_throw_labels)
 
     # Optional visualization
     if show_window:
-        # Draw pool region bounding boxes
-        cv2.rectangle(frame, (PLAYER_HAND_X, PLAYER_HAND_Y), 
-                      (PLAYER_HAND_X + PLAYER_HAND_W_TEMP, PLAYER_HAND_Y + PLAYER_HAND_H), 
-                      (255, 0, 255), 2)  # Magenta for player hand
-        cv2.rectangle(frame, (PLAYER_PON_X_TEMP, PLAYER_PON_Y), 
-                      (PLAYER_PON_X_TEMP + PLAYER_PON_W_TEMP, PLAYER_PON_Y + PLAYER_PON_H), 
-                      (255, 165, 0), 2)  # Orange for player pon
-        cv2.rectangle(frame, (PLAYER_THROW_X, PLAYER_THROW_Y), 
-                      (PLAYER_THROW_X + PLAYER_THROW_W, PLAYER_THROW_Y + PLAYER_THROW_H), 
-                      (0, 255, 255), 2)  # Cyan for player discard
-        cv2.rectangle(frame, (RIGHT_PLAYER_THROW_X, RIGHT_PLAYER_THROW_Y), 
-                      (RIGHT_PLAYER_THROW_X + RIGHT_PLAYER_THROW_W, RIGHT_PLAYER_THROW_Y + RIGHT_PLAYER_THROW_H), 
-                      (255, 255, 0), 2)  # Yellow for right player
-        cv2.rectangle(frame, (LEFT_PLAYER_THROW_X, LEFT_PLAYER_THROW_Y), 
-                      (LEFT_PLAYER_THROW_X + LEFT_PLAYER_THROW_W, LEFT_PLAYER_THROW_Y + LEFT_PLAYER_THROW_H), 
-                      (0, 255, 0), 2)  # Green for left player
-        cv2.rectangle(frame, (OPPOSITE_PLAYER_THROW_X, OPPOSITE_PLAYER_THROW_Y), 
-                      (OPPOSITE_PLAYER_THROW_X + OPPOSITE_PLAYER_THROW_W, OPPOSITE_PLAYER_THROW_Y + OPPOSITE_PLAYER_THROW_H), 
-                      (255, 0, 0), 2)  # Blue for opposite player
+        
         
         # Draw tile detection boxes
-        draw_boxes(frame, player_hand_boxes, player_hand_labels, player_hand_probs)
-        draw_boxes(frame, player_pon_boxes, player_pon_labels, player_pon_probs)
-        draw_boxes(frame, player_throw_boxes, player_throw_labels, player_throw_probs)
-        draw_boxes(frame, right_player_throw_boxes, right_player_throw_labels, right_player_throw_probs)
-        draw_boxes(frame, left_player_throw_boxes, left_player_throw_labels, left_player_throw_probs)
-        draw_boxes(frame, opposite_player_throw_boxes, opposite_player_throw_labels, opposite_player_throw_probs)
+        draw_boxes(frame, tile_boxes, tile_labels, tile_probs)
+        
 
         cv2.imwrite("screenshot_annotated.png", frame)
         print("Annotated screenshot saved to screenshot_annotated.png")
 
-    return all_labels
+    return tile_labels
 
 
 if __name__ == "__main__":

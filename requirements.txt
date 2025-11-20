@@ -1,3 +1,14 @@
-pillow>=9.0.0
-numpy>=1.22
-opencv-python>=4.6
+torch
+transformers
+datasets
+evaluate
+opencv-python
+pillow
+pygetwindow
+numpy
+pyautogui
+keyboard
+safetensors
+mlflow
+scipy
+matplotlib
